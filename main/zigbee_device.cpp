@@ -8,7 +8,9 @@
 #include "heater.hpp"
 #include "temperature_sensor.hpp"
 #include "time.h"
+#include "zcl/esp_zigbee_zcl_common.h"
 #include "zcl/esp_zigbee_zcl_time.h"
+#include <cstring>
 #include <sys/select.h>
 
 static const char *TAG = "ZIGBEE_DEVICE";
@@ -100,7 +102,7 @@ void ZigbeeDevice::esp_app_zb_attribute_handler(
 
   ESP_LOGI(TAG, "esp_app_zb_attribute_handler Cluster:%x Attribtue:%x",
            cluster_id, attribute->id);
- 
+
   if (cluster_id == ESP_ZB_ZCL_CLUSTER_ID_TIME) {
     auto clock = Clock::GetInstance();
     if (attribute->id == ESP_ZB_ZCL_ATTR_TIME_TIME_ID &&
@@ -118,7 +120,7 @@ void ZigbeeDevice::esp_app_zb_attribute_handler(
       clock->updateTimeZone(value);
     }
   }
-  
+
   if (cluster_id == ESP_ZB_ZCL_CLUSTER_ID_TEMP_MEASUREMENT) {
     if (attribute->id == ESP_ZB_ZCL_ATTR_TEMP_MEASUREMENT_VALUE_ID &&
         attribute->data.type == ESP_ZB_ZCL_ATTR_TYPE_S16) {
@@ -294,7 +296,7 @@ esp_err_t ZigbeeDevice::zb_custom_request_handler(
       auto trimmedValue = ((uint8_t *)message->data.value) +
                           sizeof(esp_zb_custom_weekly_schedule_header_t);
       auto settings = (esp_zb_custom_weekly_schedule_t *)trimmedValue;
-            auto heater = Heater::GetInstance();
+      auto heater = Heater::GetInstance();
       heater->updateCustomSchedule(header, settings);
       heater->printSchedule();
 
@@ -303,6 +305,48 @@ esp_err_t ZigbeeDevice::zb_custom_request_handler(
     case CLEAR_WEEKLY_SCHEDULE_COMMAND_ID: {
       auto clock = Clock::GetInstance();
       clock->syncTimeRequest();
+      break;
+    }
+    case GET_CUSTOM_WEEKLY_SCHEDULE_COMMAND_ID: {
+      auto data = heater->getCustomSchedule();
+
+      esp_zb_custom_weekly_schedule_header_t header = {
+          .numberOfTransitions = (uint8_t)data.size(), .mode = HEAT};
+
+      HeaderAndData<10, esp_zb_custom_weekly_schedule_header_t,
+                    esp_zb_custom_weekly_schedule_t>
+          dataToTransmit = {.size =0, .header = header, .content = {}};
+      auto dataSize = data.size() * sizeof(esp_zb_custom_weekly_schedule_t);
+      memcpy(&dataToTransmit.content[0], data.data(), dataSize);
+      auto completeSize = dataSize + sizeof(header) + 2;
+      dataToTransmit.size = completeSize;
+
+      esp_zb_zcl_custom_cluster_cmd_t resp = {
+          .zcl_basic_cmd =
+              {
+                  .dst_addr_u =
+                      {
+                          .addr_short = message->info.src_address.u.short_addr,
+                      },
+                  .dst_endpoint = message->info.src_endpoint,
+                  .src_endpoint = message->info.dst_endpoint,
+              },
+          .address_mode = ESP_ZB_APS_ADDR_MODE_16_ENDP_PRESENT,
+          .profile_id = ESP_ZB_AF_HA_PROFILE_ID,
+          .cluster_id = ESP_ZB_ZCL_CLUSTER_ID_CUSTOM,
+          .custom_cmd_id = message->info.command.id,
+          .direction = (esp_zb_zcl_cmd_direction_t)message->info.command.direction,
+          .data = {.type= ESP_ZB_ZCL_ATTR_TYPE_ARRAY, .size =(uint16_t)dataToTransmit.size, .value = &dataToTransmit},
+      };
+
+      ESP_LOGI(TAG, "Sending our schedule, %d bytes, response takes up %d", resp.data.size, sizeof(resp));
+
+
+      // resp.data.value = (uint8_t *)&dataToTransmit;
+
+      esp_zb_lock_acquire(portMAX_DELAY);
+      esp_zb_zcl_custom_cluster_cmd_resp(&resp);
+      esp_zb_lock_release();
       break;
     }
     default:

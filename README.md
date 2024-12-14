@@ -28,3 +28,13 @@ Before flash it to the board, it is recommended to erase NVRAM if user doesn't w
 Build the project, flash it to the board, and start the monitor tool to view the serial output by running `idf.py -p PORT flash monitor`.
 
 (To exit the serial monitor, type ``Ctrl-]``.)
+
+// D1 on Seedstudio ESP32C6
+#define ADDITIONAL_GROUND_GPIO GPIO_NUM_1
+// D2 on SeedStudio ESP32C6
+#define HEATER_GPIO_PIN GPIO_NUM_2
+
+// D9 on Seedstudio ESP32C6
+#define ONEWIRE_BUS_GPIO GPIO_NUM_20
+// D10 on Seedstudio ESP32C6
+#define ADDITIONAL_GROUND_GPIO GPIO_NUM_18

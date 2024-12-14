@@ -7,15 +7,13 @@
 #include "temperature_sensor.hpp"
 #include "zcl/esp_zigbee_zcl_common.h"
 
+#include "driver/gpio.h"
 #include <cstdlib>
 #include <map>
 #include <sys/time.h>
 #include <unordered_map>
 #include <vector>
-#include "driver/gpio.h"
 
-//D3 on SeedStudio ESP32C6
-#define HEATER_GPIO_PIN GPIO_NUM_21 
 
 enum class DayOfWeekW : uint8_t { Sun, Mon, Tue, Wed, Thu, Fri, Sat, Vac };
 
@@ -50,6 +48,7 @@ public:
                       esp_zb_weekly_schedule_single_s *data);
   void updateCustomSchedule(esp_zb_custom_weekly_schedule_header_t header,
                             esp_zb_custom_weekly_schedule_t *data);
+  std::vector<esp_zb_custom_weekly_schedule_t> getCustomSchedule();
   void printSchedule();
   static void loadLatestZigbeeAttributeValues();
   void
@@ -85,6 +84,7 @@ private:
   void reportHeatingMode(bool mode);
   void insert(std::vector<Heater::TimeTempMessage> &cont,
               Heater::TimeTempMessage value);
+  void reportCurrentConfig();
 
   std::unordered_map<DayOfWeekW, std::vector<esp_zb_weekly_schedule_single_s>>
       config;
@@ -100,6 +100,14 @@ public:
   uint8_t setpointChangeSource = 1;
   uint8_t temperatureSource = 0x1;
   uint32_t currentTarget = 0;
+  // uint8_t currentConfigAttr[sizeof(esp_zb_custom_weekly_schedule_t) * 10 +
+  //                           sizeof(esp_zb_custom_weekly_schedule_header_t) +
+  //                           sizeof(uint16_t)];
+  static const uint8_t base64Size = (sizeof(esp_zb_custom_weekly_schedule_t) * 10 +
+                              sizeof(esp_zb_custom_weekly_schedule_header_t) +
+                              sizeof(uint8_t) + 2) / 3 * 4;
+  unsigned char
+      currentConfigAttrBase64[base64Size];
 
 private:
   Storage *storage;

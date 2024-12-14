@@ -211,6 +211,12 @@ custom_thermostat_clusters_create(esp_zb_cluster_list_t *cluster_list,
       ESP_ZB_ZCL_ATTR_ACCESS_READ_WRITE | ESP_ZB_ZCL_ATTR_ACCESS_REPORTING,
       &(heater->currentTarget));
 
+  esp_zb_custom_cluster_add_custom_attr(
+      custom_cluster, ESP_ZB_ZCL_ATTR_CUSTOM_CURRENT_CONFIG_ID,
+      ESP_ZB_ZCL_ATTR_TYPE_OCTET_STRING,
+      ESP_ZB_ZCL_ATTR_ACCESS_READ_WRITE | ESP_ZB_ZCL_ATTR_ACCESS_REPORTING,
+      &(heater->currentConfigAttrBase64));
+
   esp_zb_cluster_list_add_custom_cluster(cluster_list, custom_cluster,
                                          ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
 }
@@ -286,6 +292,9 @@ esp_zb_action_handler(esp_zb_core_action_callback_id_t callback_id,
 
 static void esp_zb_task(void *pvParameters) {
 
+#if CONFIG_ESP_ZB_TRACE_ENABLE
+   esp_zb_set_trace_level_mask(ESP_ZB_TRACE_LEVEL_CRITICAL, ESP_ZB_TRACE_SUBSYSTEM_MAC | ESP_ZB_TRACE_SUBSYSTEM_APP);
+#endif
   /* Initialize Zigbee stack */
   esp_zb_cfg_t zb_nwk_cfg = ESP_ZB_ZC_CONFIG();
   esp_zb_init(&zb_nwk_cfg);
@@ -295,6 +304,7 @@ static void esp_zb_task(void *pvParameters) {
   /* Create customized thermostat endpoint */
   esp_zb_thermostat_cfg_t thermostat_cfg =
       ESP_ZB_DEFAULT_THERMOSTAT_CONFIG_CPP();
+   
 
   Heater *heater = Heater::GetInstance();
   heater->thermostat_cluster.control_sequence_of_operation =
@@ -333,6 +343,7 @@ static void resetStartCounter(void *arg) {
 }
 
 static esp_err_t esp_zb_power_save_init(void) {
+  esp_zb_set_tx_power(20);
   esp_err_t rc = ESP_OK;
 #ifdef CONFIG_PM_ENABLE
   int cur_cpu_freq_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ;

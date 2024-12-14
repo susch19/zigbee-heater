@@ -14,8 +14,8 @@
 
 
 static const char *TAG = "DS18B20";
-// D0 on Seedstudio ESP32C6
-#define ONEWIRE_BUS_GPIO 0
+// D9 on Seedstudio ESP32C6
+#define ONEWIRE_BUS_GPIO GPIO_NUM_20
 // D10 on Seedstudio ESP32C6
 #define ADDITIONAL_GROUND_GPIO GPIO_NUM_18
 
@@ -108,12 +108,12 @@ void TemperatureSensor::requestTemp(void *pvParameters) {
       _this->findSensors();
 
       // TODO !!!!!!!!!REMOVE BEFORE DEPLOYMENT!!!!!!!!!!
-      temp += 0.3;
-      temp = temp > 25 ? 22 : temp;
+      // temp += 0.3;
+      // temp = temp > 25 ? 22 : temp;
 
-      for (auto &&i : _this->tempCallbacks) {
-        std::get<0>(i)(&temp, std::get<1>(i));
-      }
+      // for (auto &&i : _this->tempCallbacks) {
+      //   std::get<0>(i)(&temp, std::get<1>(i));
+      // }
     }
 
     clock->getCurrentTime(currentTime);

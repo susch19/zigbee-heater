@@ -1,24 +1,31 @@
 #include "heater.hpp"
 #include "clock.hpp"
 #include "custom_cluster.hpp"
+#include "custom_zigbee_types/schedule.hpp"
 #include "esp_zb_thermostat.hpp"
+#include "mbedtls/base64.h"
 #include "storage.hpp"
 #include "sys/time.h"
 #include "temperature_sensor.hpp"
 #include "time.h"
 #include "zcl/esp_zigbee_zcl_common.h"
-#include "zcl/esp_zigbee_zcl_meter_identification.h"
 #include "zcl/esp_zigbee_zcl_thermostat.h"
 #include "zigbee_device.hpp"
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <string>
 #include <sys/select.h>
 #include <time.h>
 #include <vector>
 
+
 static const char *TAG = "HEATER";
+// D1 on Seedstudio ESP32C6
+#define ADDITIONAL_GROUND_GPIO GPIO_NUM_1
+// D2 on SeedStudio ESP32C6
+#define HEATER_GPIO_PIN GPIO_NUM_2
 
 void Heater::loadStoredState() {
   uint32_t runtimeInSeconds = 0;
@@ -42,6 +49,36 @@ void Heater::loadStoredState() {
     if (storage->readValue("heater_rmtTime", &tempReceived) == ESP_OK)
       this->remoteRecv = {.tv_sec = tempReceived, .tv_usec = 0};
   }
+}
+
+void Heater::reportCurrentConfig() {
+  auto data = getCustomSchedule();
+
+  esp_zb_custom_weekly_schedule_header_t header = {
+      .numberOfTransitions = (uint8_t)data.size(), .mode = HEAT};
+
+  HeaderAndData<10, esp_zb_custom_weekly_schedule_header_t,
+                esp_zb_custom_weekly_schedule_t>
+      serialized = {.header = header, .content = {}};
+  auto dataSize = data.size() * sizeof(esp_zb_custom_weekly_schedule_t);
+
+  memcpy(&serialized.content[0], data.data(), dataSize);
+  auto completeSize = dataSize + sizeof(header) + 2;
+  // serialized.size = completeSize;
+  size_t outlen;
+
+  unsigned char output[base64Size];
+  mbedtls_base64_encode(&output[1], base64Size, &outlen,
+                        (unsigned char *)&serialized, completeSize);
+  output[0] = (uint8_t)outlen;
+
+  esp_zb_lock_acquire(portMAX_DELAY);
+  auto res = esp_zb_zcl_set_attribute_val(
+      HA_THERMOSTAT_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_CUSTOM,
+      ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_CUSTOM_CURRENT_CONFIG_ID,
+      output, true);
+  esp_zb_lock_release();
+  memcpy(&currentConfigAttrBase64, output, completeSize);
 }
 
 void Heater::init() {
@@ -83,6 +120,15 @@ void Heater::init() {
                               .pull_down_en = GPIO_PULLDOWN_ENABLE,
                               .intr_type = GPIO_INTR_DISABLE};
   gpio_config(&gpioConfig);
+
+  gpioConfig = {.pin_bit_mask = 1 << ADDITIONAL_GROUND_GPIO,
+                .mode = GPIO_MODE_OUTPUT,
+                .pull_up_en = GPIO_PULLUP_DISABLE,
+                .pull_down_en = GPIO_PULLDOWN_ENABLE,
+                .intr_type = GPIO_INTR_DISABLE};
+  gpio_config(&gpioConfig);
+
+  ESP_ERROR_CHECK_WITHOUT_ABORT(gpio_set_level(ADDITIONAL_GROUND_GPIO, 0));
 
   ESP_ERROR_CHECK_WITHOUT_ABORT(gpio_set_level(HEATER_GPIO_PIN, 0));
 
@@ -130,6 +176,7 @@ void Heater::updateCustomSchedule(esp_zb_custom_weekly_schedule_header_t header,
 
     storage->writeValue<void>(msg, (const void *)asd, size);
   }
+  reportCurrentConfig();
 }
 
 void Heater::updateSchedule(esp_zb_weekly_schedule_header_t header,
@@ -147,35 +194,6 @@ void Heater::updateSchedule(esp_zb_weekly_schedule_header_t header,
                          .tempSetPoint = conf.tempSetPoint};
   }
   updateCustomSchedule(convertedHeader, convertedDatas);
-
-  // std::map<DayOfWeekW, std::vector<esp_zb_weekly_schedule_singe_s>>
-  // newConfig; std::vector<DayOfWeekW> relevantDays;
-
-  // for (size_t i = 0; i < 8; i++) {
-  //   if (header.dayOfWeekForSequence & 1 << i) {
-  //     relevantDays.push_back((DayOfWeekW)i);
-  //   }
-  // }
-  // for (size_t i = 0; i < header.numberOfTransitions; i++) {
-  //   esp_zb_weekly_schedule_singe_s item = data[i];
-  //   for (auto &&i : relevantDays) {
-  //     newConfig[i].push_back(item);
-  //   }
-  // }
-  // for (auto &&i : relevantDays) {
-  //   this->config[i] = newConfig[i];
-  // }
-  // auto storage = Storage::GetInstance();
-  // for (auto &&i : newConfig) {
-  //   auto size =
-  //       (size_t)(i.second.size() * sizeof(esp_zb_weekly_schedule_singe_s));
-  //   ESP_LOGI(TAG, "Need to write %d bytes for %d", size, (uint8_t)i.first);
-  //   auto asd = i.second.data();
-  //   char msg[12];
-  //   sprintf(msg, "schedule_%x", (uint8_t)i.first);
-
-  //   storage->writeValue<void>(msg, (const void *)asd, size);
-  // }
 }
 
 const char *getEnumString(DayOfWeekW value) {
@@ -326,6 +344,38 @@ static void stopHeating(Storage *storage, Heater *heater, timeval &tv) {
   }
 }
 
+std::vector<esp_zb_custom_weekly_schedule_t> Heater::getCustomSchedule() {
+  std::vector<esp_zb_custom_weekly_schedule_t> ret = {};
+  std::unordered_map<uint32_t, uint8_t> groupedTimeTemps = {};
+  std::vector<TimeTempMessage> schedules = {};
+
+  for (auto &&c : this->config) {
+    for (auto &&i : c.second) {
+      schedules.push_back({.DayOfWeek = c.first,
+                           .Time = i.transition_time,
+                           .Temp = i.tempSetPoint});
+    }
+  }
+
+  for (auto &&i : schedules) {
+    uint32_t key = (i.Temp << 16) | i.Time;
+
+    auto val = groupedTimeTemps.contains(key) ? groupedTimeTemps[key] : 0;
+    val |= 1 << (uint8_t)i.DayOfWeek;
+    groupedTimeTemps[key] = val;
+  }
+
+  for (auto &&i : groupedTimeTemps) {
+    ret.push_back({.dayOfWeekForSequence = (esp_zb_day_of_week_t)i.second,
+                   .transition_time = (uint16_t)i.first,
+                   .tempSetPoint = (int16_t)((i.first >> 16) & 0xFFFF)
+
+    });
+  }
+
+  return ret;
+}
+
 static void changeTempSource(uint8_t newSource) {
 
   esp_zb_lock_acquire(portMAX_DELAY);
@@ -407,8 +457,8 @@ void Heater::runHeatCheck() {
   }
   if (schedules.size() == 0) {
 
+    this->reportHeatingMode(false);
     if (isHeating) {
-      this->reportHeatingMode(false);
       isHeating = false;
       stopHeating(storage, this, tv);
     }
@@ -434,47 +484,50 @@ void Heater::runHeatCheck() {
                             });
     auto ttm = (res == schedules.rend()) ? schedules.back() : *res;
 
-    auto compressed = ttm.Temp << 16 | ttm.Time;
+    auto compressed = (ttm.Temp & 0xffff) << 16 | (ttm.Time & 0xfff) << 4 |
+                      ((uint8_t)ttm.DayOfWeek & 0xf);
     if (compressed != this->currentTarget) {
 
       ESP_LOGI(TAG, "Found new schedule: Day:%s, Time: %2d:%2d, Temp:%f",
                getEnumString(ttm.DayOfWeek), ttm.Time / 60, ttm.Time % 60,
                ZigbeeDevice::s16ToTemperature(ttm.Temp));
-      esp_zb_lock_acquire(portMAX_DELAY);
-      esp_zb_zcl_set_attribute_val(
-          HA_THERMOSTAT_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_CUSTOM,
-          ESP_ZB_ZCL_CLUSTER_SERVER_ROLE,
-          ESP_ZB_ZCL_ATTR_CUSTOM_CURRENT_SCHEDULE_ID, &(compressed), false);
-      esp_zb_lock_release();
-      this->currentTarget = compressed;
     }
+    esp_zb_lock_acquire(portMAX_DELAY);
+    esp_zb_zcl_set_attribute_val(
+        HA_THERMOSTAT_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_CUSTOM,
+        ESP_ZB_ZCL_CLUSTER_SERVER_ROLE,
+        ESP_ZB_ZCL_ATTR_CUSTOM_CURRENT_SCHEDULE_ID, &(compressed), false);
+    esp_zb_lock_release();
+    this->currentTarget = compressed;
+    // }
 
     if (manualRec.tm_year > 0 && ttm != manualMsg) {
       // Remove the manual mode from future checks
       manualRec.tm_year = 0;
     }
     auto previous = this->setpointChangeSource;
+    auto newState = previous;
     if (ttm == manualMsg && this->setpointChangeSource != 0) {
-      this->setpointChangeSource = 0x0;
+      newState = 0x0;
     } else if (ttm != manualMsg) {
-      this->setpointChangeSource = 0x1;
+      newState = 0x1;
     }
-    if (previous != this->setpointChangeSource) {
-      esp_zb_lock_acquire(portMAX_DELAY);
-      esp_zb_zcl_set_attribute_val(
-          HA_THERMOSTAT_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_THERMOSTAT,
-          ESP_ZB_ZCL_CLUSTER_SERVER_ROLE,
-          ESP_ZB_ZCL_ATTR_THERMOSTAT_SETPOINT_CHANGE_SOURCE_ID,
-          &(this->setpointChangeSource), false);
-      esp_zb_lock_release();
-    }
+    // if (previous != newState) {
+    esp_zb_lock_acquire(portMAX_DELAY);
+    esp_zb_zcl_set_attribute_val(
+        HA_THERMOSTAT_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_THERMOSTAT,
+        ESP_ZB_ZCL_CLUSTER_SERVER_ROLE,
+        ESP_ZB_ZCL_ATTR_THERMOSTAT_SETPOINT_CHANGE_SOURCE_ID, &newState, false);
+    esp_zb_lock_release();
+    this->setpointChangeSource = newState;
+    // }
 
     auto shouldHeat = enableHeatCheck && ttm.Temp > temp;
     ESP_LOGI(TAG, "Should heat: %d > %d = %s", ttm.Temp, temp,
              shouldHeat ? "Y" : "N");
+    this->reportHeatingMode(shouldHeat);
     if (isHeating != shouldHeat) {
       isHeating = shouldHeat;
-      this->reportHeatingMode(shouldHeat);
       if (shouldHeat) {
         startHeating(storage, tv);
       } else {
@@ -500,6 +553,7 @@ void Heater::checkScheduleTask(void *pvParameters) {
     }
     break;
   }
+  _this->reportCurrentConfig();
 
   for (;;) {
     _this->runHeatCheck();
