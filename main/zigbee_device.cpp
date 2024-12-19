@@ -10,6 +10,7 @@
 #include "time.h"
 #include "zcl/esp_zigbee_zcl_common.h"
 #include "zcl/esp_zigbee_zcl_time.h"
+#include "zdo/esp_zigbee_zdo_command.h"
 #include <cstring>
 #include <sys/select.h>
 
@@ -315,7 +316,7 @@ esp_err_t ZigbeeDevice::zb_custom_request_handler(
 
       HeaderAndData<10, esp_zb_custom_weekly_schedule_header_t,
                     esp_zb_custom_weekly_schedule_t>
-          dataToTransmit = {.size =0, .header = header, .content = {}};
+          dataToTransmit = {.size = 0, .header = header, .content = {}};
       auto dataSize = data.size() * sizeof(esp_zb_custom_weekly_schedule_t);
       memcpy(&dataToTransmit.content[0], data.data(), dataSize);
       auto completeSize = dataSize + sizeof(header) + 2;
@@ -334,13 +335,16 @@ esp_err_t ZigbeeDevice::zb_custom_request_handler(
           .address_mode = ESP_ZB_APS_ADDR_MODE_16_ENDP_PRESENT,
           .profile_id = ESP_ZB_AF_HA_PROFILE_ID,
           .cluster_id = ESP_ZB_ZCL_CLUSTER_ID_CUSTOM,
+          .direction = message->info.command.direction,
+          .manuf_code = 0,
           .custom_cmd_id = message->info.command.id,
-          .direction = (esp_zb_zcl_cmd_direction_t)message->info.command.direction,
-          .data = {.type= ESP_ZB_ZCL_ATTR_TYPE_ARRAY, .size =(uint16_t)dataToTransmit.size, .value = &dataToTransmit},
+          .data = {.type = ESP_ZB_ZCL_ATTR_TYPE_ARRAY,
+                   .size = (uint16_t)dataToTransmit.size,
+                   .value = &dataToTransmit},
       };
 
-      ESP_LOGI(TAG, "Sending our schedule, %d bytes, response takes up %d", resp.data.size, sizeof(resp));
-
+      ESP_LOGI(TAG, "Sending our schedule, %d bytes, response takes up %d",
+               resp.data.size, sizeof(resp));
 
       // resp.data.value = (uint8_t *)&dataToTransmit;
 
@@ -365,7 +369,7 @@ esp_err_t ZigbeeDevice::zb_custom_request_handler(
 }
 
 void ZigbeeDevice::addReportingToCoordinator(
-    uint16_t clusterId, uint16_t attrId, esp_zb_zcl_cluster_role_t cluserRole) {
+    uint16_t clusterId, uint16_t attrId, esp_zb_zcl_cluster_role_t cluserRole, esp_zb_zcl_attr_var_u delta) {
 
   esp_zb_zcl_reporting_info_t reporting_info = {
       .direction = ESP_ZB_ZCL_CMD_DIRECTION_TO_SRV,
@@ -378,8 +382,8 @@ void ZigbeeDevice::addReportingToCoordinator(
       .u{
           .send_info = {.min_interval = 10,
                         .max_interval = 3600,
-                        .delta = {},
-                        .reported_value = {},
+                        .delta = delta,
+                        .reported_value = delta,
                         .def_min_interval = 10,
                         .def_max_interval = 3600},
       },

@@ -44,7 +44,7 @@ public:
   esp_err_t zb_attribute_reporting_handler(
       const esp_zb_zcl_report_attr_message_t *message);
   void addReportingToCoordinator(uint16_t clusterId, uint16_t attrId,
-                                 esp_zb_zcl_cluster_role_t cluserRole);
+                                 esp_zb_zcl_cluster_role_t cluserRole, esp_zb_zcl_attr_var_u delta);
 
   esp_err_t
   zb_attribute_set_handler(const esp_zb_zcl_set_attr_value_message_t *message);

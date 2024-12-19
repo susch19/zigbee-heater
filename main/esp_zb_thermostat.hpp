@@ -26,6 +26,9 @@ extern "C" {
 #define ESP_ZB_SECONDARY_CHANNEL_MASK                                          \
   ESP_ZB_TRANSCEIVER_ALL_CHANNELS_MASK /* Zigbee primary channel mask use in   \
                                           the example */
+#define ED_AGING_TIMEOUT                                                       \
+  ESP_ZB_ED_AGING_TIMEOUT_64MIN /* aging timeout of device */
+#define ED_KEEP_ALIVE 3000      /* 3000 millisecond */
 
 /* Attribute values in ZCL string format
  * The string should be started with the length of its own.
@@ -33,15 +36,21 @@ extern "C" {
 #define MANUFACTURER_NAME                                                      \
   "\x07"                                                                       \
   "susch19"
-#define MODEL_IDENTIFIER "\x06""heater"
+#define MODEL_IDENTIFIER                                                       \
+  "\x06"                                                                       \
+  "heater"
 
 #define ESP_ZB_ZC_CONFIG()                                                     \
   {                                                                            \
     .esp_zb_role = ESP_ZB_DEVICE_TYPE_ROUTER,                                  \
     .install_code_policy = INSTALLCODE_POLICY_ENABLE,                          \
-    .nwk_cfg = {.zczr_cfg = {                                                  \
-                    .max_children = MAX_CHILDREN,                              \
-                }},                                                            \
+    .nwk_cfg = {                                                               \
+        .zed_cfg =                                                             \
+            {                                                                  \
+                .ed_timeout = ED_AGING_TIMEOUT,                                \
+                .keep_alive = ED_KEEP_ALIVE,                                   \
+            },                                                                 \
+    },                                                                         \
   }
 
 /**
@@ -70,6 +79,25 @@ extern "C" {
             ESP_ZB_ZCL_THERMOSTAT_CONTROL_SEQ_OF_OPERATION_DEFAULT_VALUE,      \
         .system_mode =                                                         \
             ESP_ZB_ZCL_THERMOSTAT_CONTROL_SYSTEM_MODE_DEFAULT_VALUE,           \
+    },                                                                         \
+  }
+
+#define ESP_ZB_DEFAULT_RADIO_CONFIG()                                          \
+  { .radio_mode = ZB_RADIO_MODE_NATIVE, }
+
+#define ESP_ZB_DEFAULT_HOST_CONFIG()                                           \
+  { .host_connection_mode = ZB_HOST_CONNECTION_MODE_NONE, }
+
+#define ESP_ZB_ZED_CONFIG()                                                    \
+  {                                                                            \
+    .esp_zb_role = ESP_ZB_DEVICE_TYPE_ED,                                      \
+    .install_code_policy = INSTALLCODE_POLICY_ENABLE,                          \
+    .nwk_cfg{                                                                  \
+        .zed_cfg =                                                             \
+            {                                                                  \
+                .ed_timeout = ED_AGING_TIMEOUT,                                \
+                .keep_alive = ED_KEEP_ALIVE,                                   \
+            },                                                                 \
     },                                                                         \
   }
 
