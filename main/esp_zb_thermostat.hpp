@@ -29,6 +29,7 @@ extern "C" {
 #define ED_AGING_TIMEOUT                                                       \
   ESP_ZB_ED_AGING_TIMEOUT_64MIN /* aging timeout of device */
 #define ED_KEEP_ALIVE 3000      /* 3000 millisecond */
+#define LED_BUILTIN GPIO_NUM_15
 
 /* Attribute values in ZCL string format
  * The string should be started with the length of its own.

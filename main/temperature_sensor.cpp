@@ -108,12 +108,12 @@ void TemperatureSensor::requestTemp(void *pvParameters) {
       _this->findSensors();
 
       // TODO !!!!!!!!!REMOVE BEFORE DEPLOYMENT!!!!!!!!!!
-      // temp += 0.3;
-      // temp = temp > 25 ? 22 : temp;
+      temp += 0.3;
+      temp = temp > 25 ? 22 : temp;
 
-      // for (auto &&i : _this->tempCallbacks) {
-      //   std::get<0>(i)(&temp, std::get<1>(i));
-      // }
+      for (auto &&i : _this->tempCallbacks) {
+        std::get<0>(i)(&temp, std::get<1>(i));
+      }
     }
 
     clock->getCurrentTime(currentTime);
