@@ -22,7 +22,7 @@ extern "C" {
   false /* enable the install code policy for security */
 #define HA_THERMOSTAT_ENDPOINT 1 /* esp thermostat device endpoint */
 #define ESP_ZB_PRIMARY_CHANNEL_MASK                                            \
-  (1 << 25) /* Zigbee primary channel mask use in the example */
+  (1 << 11) /* Zigbee primary channel mask use in the example */
 #define ESP_ZB_SECONDARY_CHANNEL_MASK                                          \
   ESP_ZB_TRANSCEIVER_ALL_CHANNELS_MASK /* Zigbee primary channel mask use in   \
                                           the example */

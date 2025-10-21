@@ -57,6 +57,7 @@ public:
   updateManualTemp(int16_t newTarget);    /*      heater->manualTemp = *(int16_t
      *)message->attribute.data.value;
      Clock::getCurrentTime(heater->manualModeRecv);{} */
+  void updateManualRemoteTemp(int16_t newTemp); 
   void updateRemoteTemp(int16_t newTemp); /*
       heater->remoteTemp = value;
       gettimeofday(&heater->remoteRecv, NULL); */
@@ -96,9 +97,13 @@ public:
   int16_t manualTemp = 0;
   timeval manualModeRecv;
   int16_t remoteTemp = 0;
+  int16_t manualRemoteTemp = 0;
   timeval remoteRecv;
   uint8_t setpointChangeSource = 1;
-  uint8_t temperatureSource = 0x1;
+  uint8_t temperatureSource = ESP_ZB_ZCL_CUSTOM_TEMPERATURE_SOURCE_LOCAL;
+  uint8_t windowState = ESP_ZB_ZCL_CUSTOM_WINDOW_CLOSED;
+
+  
   uint32_t currentTarget = 0;
   // uint8_t currentConfigAttr[sizeof(esp_zb_custom_weekly_schedule_t) * 10 +
   //                           sizeof(esp_zb_custom_weekly_schedule_header_t) +

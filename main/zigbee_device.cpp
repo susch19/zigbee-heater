@@ -138,6 +138,17 @@ void ZigbeeDevice::esp_app_zb_attribute_handler(
       heater->updateManualTemp(*(int16_t *)attribute->data.value);
     }
   }
+
+  if (cluster_id == ESP_ZB_ZCL_CLUSTER_ID_CUSTOM) {
+    if (attribute->id == ESP_ZB_ZCL_ATTR_CUSTOM_TEMPERATURE_REMOTE_ID) {
+
+      heater->updateManualRemoteTemp(
+          attribute->data.value ? *(int16_t *)attribute->data.value : 0);
+    } else if (attribute->id == ESP_ZB_ZCL_ATTR_CUSTOM_WINDOW_STATE_ID) {
+      heater->windowState =
+          attribute->data.value ? *(uint8_t *)attribute->data.value : 0;
+    }
+  }
 }
 esp_err_t ZigbeeDevice::zb_attribute_reporting_handler(
     const esp_zb_zcl_report_attr_message_t *message) {
@@ -254,6 +265,13 @@ esp_err_t ZigbeeDevice::zb_attribute_set_handler(
     if (message->attribute.id == ESP_ZB_ZCL_ATTR_CUSTOM_RUNTIME_SECONDS_ID &&
         message->attribute.data.type == ESP_ZB_ZCL_ATTR_TYPE_U32) {
       heater->updateRuntime(*(uint32_t *)message->attribute.data.value);
+    } else if (message->attribute.id ==
+               ESP_ZB_ZCL_ATTR_CUSTOM_TEMPERATURE_REMOTE_ID) {
+      heater->updateManualRemoteTemp(*(int16_t *)message->attribute.data.value);
+    } else if (message->attribute.id ==
+               ESP_ZB_ZCL_ATTR_CUSTOM_WINDOW_STATE_ID) {
+      heater->windowState = *(uint8_t *)message->attribute.data.value;
+      heater->runHeatCheck();
     }
   }
 
@@ -369,7 +387,8 @@ esp_err_t ZigbeeDevice::zb_custom_request_handler(
 }
 
 void ZigbeeDevice::addReportingToCoordinator(
-    uint16_t clusterId, uint16_t attrId, esp_zb_zcl_cluster_role_t cluserRole, esp_zb_zcl_attr_var_u delta) {
+    uint16_t clusterId, uint16_t attrId, esp_zb_zcl_cluster_role_t cluserRole,
+    esp_zb_zcl_attr_var_u delta) {
 
   esp_zb_zcl_reporting_info_t reporting_info = {
       .direction = ESP_ZB_ZCL_CMD_DIRECTION_TO_SRV,

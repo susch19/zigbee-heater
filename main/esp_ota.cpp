@@ -4,6 +4,7 @@
 #include "esp_log.h"
 #include "esp_ota_ops.h"
 #include "esp_timer.h"
+#include "storage.hpp"
 #include <algorithm>
 #include <esp_err.h>
 #include <zlib.h>
@@ -113,12 +114,13 @@ esp_err_t CompressedOTA::finish() {
     ESP_LOGE(TAG, "OTA not running");
     return ESP_FAIL;
   }
-
-  if (!write(nullptr, 0, true)) {
+  esp_err_t err = write(nullptr, 0, true);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Last OTA flush failed: %d", err);
     return ESP_FAIL;
   }
 
-  esp_err_t err = esp_ota_end(handle_);
+  err = esp_ota_end(handle_);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "Error ending OTA: %d", err);
     part_ = nullptr;
@@ -136,6 +138,10 @@ esp_err_t CompressedOTA::finish() {
   }
 
   part_ = nullptr;
+
+  auto storage = Storage::GetInstance();
+  uint8_t expectOTA = 1;
+  storage->writeValue("expectOTA", expectOTA);
   return ESP_OK;
 }
 
@@ -163,7 +169,6 @@ esp_err_t CompressedOTA::zbOTAUpgradeStatusHandler(
         ota_header.push_back(payload[0]);
         payload++;
         payload_size--;
-        ESP_LOGI(TAG, "Reduced payload size to %d", payload_size);
         total_size = message->ota_header.image_size - 6;
       }
 
@@ -192,7 +197,8 @@ esp_err_t CompressedOTA::zbOTAUpgradeStatusHandler(
         ESP_LOGI(TAG, "-- OTA Client receives data: progress [%ld/%ld]", offset,
                  total_size);
         if (write(payload, payload_size) != ESP_OK) {
-          // this->reset();
+          esp_ota_abort(handle_);
+          part_ = nullptr;
           return ESP_FAIL;
         }
       }
@@ -215,6 +221,7 @@ esp_err_t CompressedOTA::zbOTAUpgradeStatusHandler(
     case ESP_ZB_ZCL_OTA_UPGRADE_STATUS_CHECK:
       ret = offset == total_size ? ESP_OK : ESP_FAIL;
       ESP_LOGI(TAG, "-- OTA upgrade check status: %s", esp_err_to_name(ret));
+
       break;
     case ESP_ZB_ZCL_OTA_UPGRADE_STATUS_FINISH:
       ESP_LOGI(TAG, "-- OTA Finish");
@@ -226,8 +233,15 @@ esp_err_t CompressedOTA::zbOTAUpgradeStatusHandler(
                message->ota_header.image_type, message->ota_header.image_size,
                (esp_timer_get_time() - start_time) / 1000);
       ret = this->finish();
-      ESP_LOGW(TAG, "Prepare to restart system");
-      esp_restart();
+      if (ret == ESP_OK) {
+        ESP_LOGW(TAG, "Prepare to restart system");
+        esp_restart();
+      } else {
+        ESP_LOGE(TAG, "Error during ota, aborting");
+        esp_ota_abort(handle_);
+        part_ = nullptr;
+        return ESP_FAIL;
+      }
       break;
     default:
       ESP_LOGI(TAG, "OTA status: %d", message->upgrade_status);

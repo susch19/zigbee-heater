@@ -15,11 +15,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <string.h>
 #include <string>
 #include <sys/select.h>
 #include <time.h>
 #include <vector>
-
 
 static const char *TAG = "HEATER";
 // D1 on Seedstudio ESP32C6
@@ -71,6 +71,9 @@ void Heater::reportCurrentConfig() {
   mbedtls_base64_encode(&output[1], base64Size, &outlen,
                         (unsigned char *)&serialized, completeSize);
   output[0] = (uint8_t)outlen;
+  if (strcmp(reinterpret_cast<const char *>(output),
+             reinterpret_cast<const char *>(currentConfigAttrBase64)) == 0)
+    return;
 
   esp_zb_lock_acquire(portMAX_DELAY);
   auto res = esp_zb_zcl_set_attribute_val(
@@ -303,8 +306,17 @@ void Heater::updateManualTemp(int16_t newTarget) {
 }
 void Heater::updateRemoteTemp(int16_t newTemp) {
   this->remoteTemp = newTemp;
+  this->manualRemoteTemp = 0;
   gettimeofday(&(this->remoteRecv), NULL);
   storage->writeValue("heater_rmtTemp", this->remoteTemp);
+  storage->writeValue<uint32_t>("heater_rmtTime", this->remoteRecv.tv_sec);
+  this->runHeatCheck();
+}
+void Heater::updateManualRemoteTemp(int16_t newTemp) {
+  this->manualRemoteTemp = newTemp;
+  this->remoteTemp = 0;
+  gettimeofday(&(this->remoteRecv), NULL);
+  storage->writeValue("heater_rmtTemp", this->manualRemoteTemp);
   storage->writeValue<uint32_t>("heater_rmtTime", this->remoteRecv.tv_sec);
   this->runHeatCheck();
 }
@@ -326,6 +338,9 @@ static void stopHeating(Storage *storage, Heater *heater, timeval &tv) {
   auto completeRuntime = heater->runtime_in_seconds;
   storage->readValue("heat_start", &heatStartSeconds);
   auto heatPeriod = tv.tv_sec - heatStartSeconds;
+  if (heatPeriod == 0)
+    return;
+
   completeRuntime += (uint32_t)heatPeriod;
   storage->writeValue("heat_runtime", completeRuntime);
   ESP_LOGI(TAG, "Heated for %llds, accumulated %lds", heatPeriod,
@@ -335,7 +350,7 @@ static void stopHeating(Storage *storage, Heater *heater, timeval &tv) {
   auto res = esp_zb_zcl_set_attribute_val(
       HA_THERMOSTAT_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_CUSTOM,
       ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, ESP_ZB_ZCL_ATTR_CUSTOM_RUNTIME_SECONDS_ID,
-      &completeRuntime, false);
+      &completeRuntime, true);
   esp_zb_lock_release();
   heater->runtime_in_seconds = completeRuntime;
 
@@ -376,13 +391,19 @@ std::vector<esp_zb_custom_weekly_schedule_t> Heater::getCustomSchedule() {
   return ret;
 }
 
-static void changeTempSource(uint8_t newSource) {
+static void changeTempSource(uint8_t *newSource, uint8_t *myCustomAttribute) {
 
   esp_zb_lock_acquire(portMAX_DELAY);
-  auto res = esp_zb_zcl_set_attribute_val(
+
+  esp_zb_zcl_set_attribute_val(
       HA_THERMOSTAT_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_CUSTOM,
       ESP_ZB_ZCL_CLUSTER_SERVER_ROLE,
-      ESP_ZB_ZCL_ATTR_CUSTOM_TEMPERATURE_SOURCE_ID, &newSource, false);
+      ESP_ZB_ZCL_ATTR_CUSTOM_TEMPERATURE_SOURCE_ID, myCustomAttribute, true);
+  auto res = esp_zb_zcl_set_attribute_val(
+      HA_THERMOSTAT_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_THERMOSTAT,
+      ESP_ZB_ZCL_CLUSTER_SERVER_ROLE,
+      ESP_ZB_ZCL_ATTR_THERMOSTAT_REMOTE_SENSING_ID, newSource, true);
+
   esp_zb_lock_release();
   if (res != ESP_ZB_ZCL_STATUS_SUCCESS) {
     ESP_LOGI(TAG, "Attribute Set Result: %x", res);
@@ -403,22 +424,40 @@ void Heater::runHeatCheck() {
     enableHeatCheck = false;
     break;
   }
+  if (windowState == ESP_ZB_ZCL_CUSTOM_WINDOW_OPEN) {
+    enableHeatCheck = false;
+    ESP_LOGI(TAG, "Window open, disabling heat check");
+  }
 
   auto temp = this->localSensorTemp;
-  if (this->remoteTemp > 0 && this->remoteRecv.tv_sec + 3600 > tv.tv_sec) {
-    temp = this->remoteTemp;
-    if (this->temperatureSource !=
-        ESP_ZB_ZCL_CUSTOM_TEMPERATURE_SOURCE_REMOTE) {
-      changeTempSource(ESP_ZB_ZCL_CUSTOM_TEMPERATURE_SOURCE_REMOTE);
+  uint8_t customTempSource;
+  if ((this->remoteTemp > 0 || this->manualRemoteTemp > 0) &&
+      this->remoteRecv.tv_sec + 3600 > tv.tv_sec) {
+    this->temperatureSource =
+        ESP_ZB_ZCL_THERMOSTAT_REMOTE_SENSING_LOCAL_TEMPERATURE_SENSED_REMOTELY_BIT;
+    // if (this->temperatureSource !=
+    //     ESP_ZB_ZCL_CUSTOM_TEMPERATURE_SOURCE_REMOTE) {
+    // }
+    if (this->remoteTemp > 0) {
+      temp = this->remoteTemp;
+      customTempSource = ESP_ZB_ZCL_CUSTOM_TEMPERATURE_SOURCE_REMOTE;
+    } else {
+      temp = this->manualRemoteTemp;
+      customTempSource = ESP_ZB_ZCL_CUSTOM_TEMPERATURE_SOURCE_REMOTE_MANUAL;
     }
 
     ESP_LOGI(TAG, "Using external sensor temp: %d", this->remoteTemp);
   } else {
-    if (tempSensor->tempSensorFound)
-      changeTempSource(ESP_ZB_ZCL_CUSTOM_TEMPERATURE_SOURCE_LOCAL);
-    else
-      changeTempSource(ESP_ZB_ZCL_CUSTOM_TEMPERATURE_SOURCE_NONE);
+    if (tempSensor->tempSensorFound) {
+      this->temperatureSource = 0;
+      customTempSource = ESP_ZB_ZCL_CUSTOM_TEMPERATURE_SOURCE_LOCAL;
+    } else {
+      this->temperatureSource =
+          ESP_ZB_ZCL_THERMOSTAT_REMOTE_SENSING_LOCAL_TEMPERATURE_SENSED_BROKEN_BIT;
+      customTempSource = ESP_ZB_ZCL_CUSTOM_TEMPERATURE_SOURCE_NONE;
+    }
   }
+  changeTempSource(&this->temperatureSource, &customTempSource);
 
   if (temp < 5) {
 
@@ -492,13 +531,15 @@ void Heater::runHeatCheck() {
                getEnumString(ttm.DayOfWeek), ttm.Time / 60, ttm.Time % 60,
                ZigbeeDevice::s16ToTemperature(ttm.Temp));
     }
-    esp_zb_lock_acquire(portMAX_DELAY);
-    esp_zb_zcl_set_attribute_val(
-        HA_THERMOSTAT_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_CUSTOM,
-        ESP_ZB_ZCL_CLUSTER_SERVER_ROLE,
-        ESP_ZB_ZCL_ATTR_CUSTOM_CURRENT_SCHEDULE_ID, &(compressed), false);
-    esp_zb_lock_release();
-    this->currentTarget = compressed;
+    if (this->currentTarget != compressed) {
+      esp_zb_lock_acquire(portMAX_DELAY);
+      esp_zb_zcl_set_attribute_val(
+          HA_THERMOSTAT_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_CUSTOM,
+          ESP_ZB_ZCL_CLUSTER_SERVER_ROLE,
+          ESP_ZB_ZCL_ATTR_CUSTOM_CURRENT_SCHEDULE_ID, &(compressed), false);
+      esp_zb_lock_release();
+      this->currentTarget = compressed;
+    }
     // }
 
     if (manualRec.tm_year > 0 && ttm != manualMsg) {
@@ -512,15 +553,16 @@ void Heater::runHeatCheck() {
     } else if (ttm != manualMsg) {
       newState = 0x1;
     }
-    // if (previous != newState) {
-    esp_zb_lock_acquire(portMAX_DELAY);
-    esp_zb_zcl_set_attribute_val(
-        HA_THERMOSTAT_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_THERMOSTAT,
-        ESP_ZB_ZCL_CLUSTER_SERVER_ROLE,
-        ESP_ZB_ZCL_ATTR_THERMOSTAT_SETPOINT_CHANGE_SOURCE_ID, &newState, false);
-    esp_zb_lock_release();
-    this->setpointChangeSource = newState;
-    // }
+    if (this->setpointChangeSource != newState) {
+      esp_zb_lock_acquire(portMAX_DELAY);
+      esp_zb_zcl_set_attribute_val(
+          HA_THERMOSTAT_ENDPOINT, ESP_ZB_ZCL_CLUSTER_ID_THERMOSTAT,
+          ESP_ZB_ZCL_CLUSTER_SERVER_ROLE,
+          ESP_ZB_ZCL_ATTR_THERMOSTAT_SETPOINT_CHANGE_SOURCE_ID, &newState,
+          false);
+      esp_zb_lock_release();
+      this->setpointChangeSource = newState;
+    }
 
     auto shouldHeat = enableHeatCheck && ttm.Temp > temp;
     ESP_LOGI(TAG, "Should heat: %d > %d = %s", ttm.Temp, temp,

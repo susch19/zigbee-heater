@@ -5,13 +5,13 @@
 #include "esp_check.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "hal/gpio_types.h"
 #include "heater.hpp"
 #include "onewire_bus.h"
 #include "onewire_cmd.h"
 #include "onewire_crc.h"
 #include <driver/gpio.h>
 #include <string.h>
-
 
 static const char *TAG = "DS18B20";
 // D9 on Seedstudio ESP32C6
@@ -30,6 +30,17 @@ void TemperatureSensor::findSensors() {
     gpio_config(&gpioConfig);
 
     ESP_ERROR_CHECK_WITHOUT_ABORT(gpio_set_level(ADDITIONAL_GROUND_GPIO, 0));
+
+    gpioConfig = {
+        .pin_bit_mask = 1 << ONEWIRE_BUS_GPIO,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    gpio_config(&gpioConfig);
+
+    ESP_ERROR_CHECK_WITHOUT_ABORT(gpio_set_level(ONEWIRE_BUS_GPIO, 0));
 
     onewire_bus_config_t bus_config = {
         .bus_gpio_num = ONEWIRE_BUS_GPIO,
@@ -50,10 +61,11 @@ void TemperatureSensor::findSensors() {
   // create 1-wire device iterator, which is used for device search
   ESP_ERROR_CHECK(onewire_new_device_iter(bus, &iter));
   ESP_LOGI(TAG, "Device iterator created, start searching...");
+
   do {
     search_result = onewire_device_iter_get_next(iter, &next_onewire_device);
-    if (search_result == ESP_OK) { // found a new device, let's check if we can
-                                   // upgrade it to a DS18B20
+    if (search_result == ESP_OK) { // found a new device, let's check if we
+                                   // can upgrade it to a DS18B20
       ds18b20_config_t ds_cfg = {};
       // check if the device is a DS18B20, if so, return the ds18b20 handle
       if (ds18b20_new_device(&next_onewire_device, &ds_cfg, &ds18b20s) ==
@@ -68,11 +80,14 @@ void TemperatureSensor::findSensors() {
         ESP_LOGI(TAG, "Found an unknown device, address: %016llX",
                  next_onewire_device.address);
       }
+    } else {
+      ESP_LOGE(TAG, "The result of iter get next is %d", search_result);
     }
-  } while (search_result != ESP_ERR_NOT_FOUND);
-  ESP_ERROR_CHECK(onewire_del_device_iter(iter));
+  } while (search_result != ESP_ERR_NOT_FOUND &&
+           search_result != ESP_ERR_INVALID_STATE);
   ESP_LOGI(TAG, "Searching done, %d DS18B20 device(s) found",
            ds18b20_device_num);
+  ESP_ERROR_CHECK(onewire_del_device_iter(iter));
 }
 
 void TemperatureSensor::init() {
@@ -107,13 +122,13 @@ void TemperatureSensor::requestTemp(void *pvParameters) {
     } else {
       _this->findSensors();
 
-      // TODO !!!!!!!!!REMOVE BEFORE DEPLOYMENT!!!!!!!!!!
-      temp += 0.3;
-      temp = temp > 25 ? 22 : temp;
+      // TODO HACK !!!!!!!!!REMOVE BEFORE DEPLOYMENT!!!!!!!!!!
+      // temp += 0.4;
+      // temp = temp > 25 ? temp - 6 : temp;
 
-      for (auto &&i : _this->tempCallbacks) {
-        std::get<0>(i)(&temp, std::get<1>(i));
-      }
+      // for (auto &&i : _this->tempCallbacks) {
+      //   std::get<0>(i)(&temp, std::get<1>(i));
+      // }
     }
 
     clock->getCurrentTime(currentTime);

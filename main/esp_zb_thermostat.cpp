@@ -17,6 +17,7 @@
 #include "clock.hpp"
 #include "custom_cluster.hpp"
 #include "esp_check.h"
+#include "esp_system.h"
 #include "ha/esp_zigbee_ha_standard.h"
 #include "zigbee_device.hpp"
 
@@ -72,6 +73,7 @@ void esp_zb_app_signal_handler(esp_zb_app_signal_t *signal_struct) {
   case ESP_ZB_BDB_SIGNAL_DEVICE_FIRST_START:
   case ESP_ZB_BDB_SIGNAL_DEVICE_REBOOT:
     if (err_status == ESP_OK) {
+
       ESP_LOGI(TAG, "Device started up in %s factory-reset mode",
                esp_zb_bdb_is_factory_new() ? "" : "non");
       if (esp_zb_bdb_is_factory_new()) {
@@ -195,6 +197,12 @@ custom_thermostat_clusters_create(esp_zb_cluster_list_t *cluster_list,
       ESP_ZB_ZCL_ATTR_ACCESS_READ_WRITE | ESP_ZB_ZCL_ATTR_ACCESS_SCENE |
           ESP_ZB_ZCL_ATTR_ACCESS_REPORTING,
       &(heater->manualTemp));
+  esp_zb_cluster_add_attr(thermostart_cluster, ESP_ZB_ZCL_CLUSTER_ID_THERMOSTAT,
+                          ESP_ZB_ZCL_ATTR_THERMOSTAT_REMOTE_SENSING_ID,
+                          ESP_ZB_ZCL_ATTR_TYPE_8BIT_ENUM,
+                          ESP_ZB_ZCL_ATTR_ACCESS_READ_WRITE |
+                              ESP_ZB_ZCL_ATTR_ACCESS_REPORTING,
+                          &(heater->temperatureSource));
 
   ESP_ERROR_CHECK(esp_zb_cluster_list_add_thermostat_cluster(
       cluster_list, thermostart_cluster, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE));
@@ -225,7 +233,18 @@ custom_thermostat_clusters_create(esp_zb_cluster_list_t *cluster_list,
       ESP_ZB_ZCL_ATTR_TYPE_8BIT_ENUM,
       ESP_ZB_ZCL_ATTR_ACCESS_READ_WRITE | ESP_ZB_ZCL_ATTR_ACCESS_REPORTING,
       &(heater->temperatureSource));
+  esp_zb_custom_cluster_add_custom_attr(
+      custom_cluster, ESP_ZB_ZCL_ATTR_CUSTOM_WINDOW_STATE_ID,
+      ESP_ZB_ZCL_ATTR_TYPE_8BIT_ENUM,
+      ESP_ZB_ZCL_ATTR_ACCESS_READ_WRITE | ESP_ZB_ZCL_ATTR_ACCESS_REPORTING,
+      &(heater->windowState));
 
+  esp_zb_custom_cluster_add_custom_attr(
+      custom_cluster, ESP_ZB_ZCL_ATTR_CUSTOM_TEMPERATURE_REMOTE_ID,
+      ESP_ZB_ZCL_ATTR_TYPE_S16,
+      ESP_ZB_ZCL_ATTR_ACCESS_READ_WRITE,
+      &(heater->manualRemoteTemp));
+      
   esp_zb_custom_cluster_add_custom_attr(
       custom_cluster, ESP_ZB_ZCL_ATTR_CUSTOM_CURRENT_SCHEDULE_ID,
       ESP_ZB_ZCL_ATTR_TYPE_U32,
@@ -278,34 +297,30 @@ static void zb_ota_upgrade_ep_create(esp_zb_cluster_list_t *cluster_list
 static void esp_zb_configure_reporting() {
   device->addReportingToCoordinator(ESP_ZB_ZCL_CLUSTER_ID_TEMP_MEASUREMENT,
                                     ESP_ZB_ZCL_ATTR_TEMP_MEASUREMENT_VALUE_ID,
-                                    ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, {.s16 = 0});
+                                    ESP_ZB_ZCL_CLUSTER_SERVER_ROLE,
+                                    {.s16 = 100});
 
   device->addReportingToCoordinator(ESP_ZB_ZCL_CLUSTER_ID_THERMOSTAT,
                                     ESP_ZB_ZCL_ATTR_THERMOSTAT_RUNNING_MODE_ID,
-                                    ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, {.u8 = 0});
-
-  // device->addReportingToCoordinator(
-  //     ESP_ZB_ZCL_CLUSTER_ID_THERMOSTAT,
-  //     ESP_ZB_ZCL_ATTR_THERMOSTAT_UNOCCUPIED_HEATING_SETPOINT_ID,
-  //     ESP_ZB_ZCL_CLUSTER_CLIENT_ROLE, {.s16=0});
+                                    ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, {.u8 = 1});
 
   device->addReportingToCoordinator(
       ESP_ZB_ZCL_CLUSTER_ID_THERMOSTAT,
       ESP_ZB_ZCL_ATTR_THERMOSTAT_SETPOINT_CHANGE_SOURCE_ID,
-      ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, {.u8 = 0});
+      ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, {.u8 = 1});
 
   device->addReportingToCoordinator(ESP_ZB_ZCL_CLUSTER_ID_CUSTOM,
                                     ESP_ZB_ZCL_ATTR_CUSTOM_RUNTIME_SECONDS_ID,
-                                    ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, {.u32 = 0});
+                                    ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, {.u32 = 1});
 
   device->addReportingToCoordinator(
       ESP_ZB_ZCL_CLUSTER_ID_CUSTOM,
       ESP_ZB_ZCL_ATTR_CUSTOM_TEMPERATURE_SOURCE_ID,
-      ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, {.u8 = 0});
+      ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, {.u8 = 1});
 
   device->addReportingToCoordinator(ESP_ZB_ZCL_CLUSTER_ID_CUSTOM,
                                     ESP_ZB_ZCL_ATTR_CUSTOM_CURRENT_SCHEDULE_ID,
-                                    ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, {.s32 = 0});
+                                    ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, {.s32 = 1});
 
   device->addReportingToCoordinator(ESP_ZB_ZCL_CLUSTER_ID_CUSTOM,
                                     ESP_ZB_ZCL_ATTR_CUSTOM_CURRENT_CONFIG_ID,
@@ -315,6 +330,7 @@ static void esp_zb_configure_reporting() {
 static esp_err_t
 esp_zb_action_handler(esp_zb_core_action_callback_id_t callback_id,
                       const void *message) {
+  ESP_LOGD(TAG, "Got a zigbee action %x, forwarding to device", callback_id);
   return device->actionHandler(callback_id, message);
 }
 
@@ -410,18 +426,6 @@ static esp_err_t esp_zb_power_save_init(void) {
 }
 
 extern "C" void app_main() {
-  esp_zb_platform_config_t config = {
-      .radio_config = ESP_ZB_DEFAULT_RADIO_CONFIG(),
-      .host_config = ESP_ZB_DEFAULT_HOST_CONFIG(),
-  };
-
-  gpio_config_t gpioConfig = {.pin_bit_mask = 1 << LED_BUILTIN,
-                              .mode = GPIO_MODE_OUTPUT,
-                              .pull_up_en = GPIO_PULLUP_DISABLE,
-                              .pull_down_en = GPIO_PULLDOWN_DISABLE,
-                              .intr_type = GPIO_INTR_DISABLE};
-  gpio_config(&gpioConfig);
-  gpio_set_level(LED_BUILTIN, 1);
 
   esp_err_t err = nvs_flash_init();
   if (err == ESP_ERR_NVS_NO_FREE_PAGES ||
@@ -433,6 +437,44 @@ extern "C" void app_main() {
   }
   ESP_ERROR_CHECK(err);
   auto storage = Storage::GetInstance();
+
+  uint8_t expectOTA;
+  if (storage->readValue("expectOTA", &expectOTA) == ESP_OK && expectOTA == 1) {
+    esp_ota_mark_app_valid_cancel_rollback();
+  }
+
+  esp_zb_platform_config_t config = {
+      .radio_config = ESP_ZB_DEFAULT_RADIO_CONFIG(),
+      .host_config = ESP_ZB_DEFAULT_HOST_CONFIG(),
+  };
+
+  gpio_config_t gpioConfig = {.pin_bit_mask = 1 << LED_BUILTIN,
+                              .mode = GPIO_MODE_OUTPUT,
+                              .pull_up_en = GPIO_PULLUP_DISABLE,
+                              .pull_down_en = GPIO_PULLDOWN_DISABLE,
+                              .intr_type = GPIO_INTR_DISABLE};
+
+  gpio_config(&gpioConfig);
+  gpio_set_level(LED_BUILTIN, 1);
+
+  gpioConfig = {.pin_bit_mask = 1 << 3,
+                .mode = GPIO_MODE_OUTPUT,
+                .pull_up_en = GPIO_PULLUP_DISABLE,
+                .pull_down_en = GPIO_PULLDOWN_ENABLE,
+                .intr_type = GPIO_INTR_DISABLE};
+  gpio_config(&gpioConfig);
+  gpioConfig = {.pin_bit_mask = 1 << 14,
+                .mode = GPIO_MODE_OUTPUT,
+                .pull_up_en = GPIO_PULLUP_DISABLE,
+                .pull_down_en = GPIO_PULLDOWN_ENABLE,
+                .intr_type = GPIO_INTR_DISABLE};
+  gpio_config(&gpioConfig);
+  gpio_set_level(GPIO_NUM_3, 0);
+  gpio_set_level(GPIO_NUM_14, 0);
+
+  expectOTA = 0;
+  storage->writeValue("expectOTA", expectOTA);
+
   uint8_t restartCounter = 0;
   auto res = storage->readValue("restartCounter", &restartCounter);
 
@@ -453,8 +495,18 @@ extern "C" void app_main() {
         ESP_EARLY_LOGI(TAG, "Doing Factory Reset");
         restartCounter = 0;
         storage->writeValue("restartCounter", restartCounter);
+        auto partition1 = esp_partition_find_first(
+            esp_partition_type_t::ESP_PARTITION_TYPE_ANY,
+            esp_partition_subtype_t::ESP_PARTITION_SUBTYPE_ANY, "zb_storage");
+        auto partition2 = esp_partition_find_first(
+            esp_partition_type_t::ESP_PARTITION_TYPE_ANY,
+            esp_partition_subtype_t::ESP_PARTITION_SUBTYPE_ANY, "zb_fct");
+
         ESP_ERROR_CHECK(nvs_flash_erase());
-        esp_zb_bdb_reset_via_local_action();
+
+        esp_partition_erase_range(partition1, 0, partition1->size);
+        esp_partition_erase_range(partition2, 0, partition2->size);
+        esp_restart();
       }
     }
   }

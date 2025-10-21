@@ -16,10 +16,10 @@
   0x1011 /* The attribute indicates the value for the manufacturer of the      \
             device */
 #define OTA_UPGRADE_RUNNING_FILE_VERSION                                       \
-  0x01010102 /* The attribute indicates the file version of the running        \
+  0x01010112 /* The attribute indicates the file version of the running        \
                 firmware image on the device */
 #define OTA_UPGRADE_DOWNLOADED_FILE_VERSION                                    \
-  0x01010102 /* The attribute indicates the file version of the downloaded     \
+  0x01010112 /* The attribute indicates the file version of the downloaded     \
                 firmware image on the device */
 #define OTA_UPGRADE_HW_VERSION                                                 \
   0x0001 /* The parameter indicates the version of hardware */
